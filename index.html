@@ -64,15 +64,30 @@
     #room { font-variant-numeric: tabular-nums; letter-spacing: .2em; }
     button { padding: .65rem 1rem; border: 0; color: #1d1029; background: var(--accent); font-weight: 750; cursor: pointer; }
     :where(button, a, .field input):focus-visible, .choice input:focus-visible + span { outline: 2px solid #e7ccff; outline-offset: 3px; }
-    footer { display: flex; margin-top: 1rem; }
-    footer a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: .9rem; text-underline-offset: .25em; }
+    a { color: var(--accent); text-underline-offset: .25em; }
+    .setup { padding: .7rem .8rem; border: 1px solid var(--border); border-radius: 12px; }
+    .setup p, #mode-help { margin: 0; font-size: .9rem; }
+    .setup a { display: inline-flex; align-items: center; min-height: 44px; }
+    .room { display: grid; gap: .85rem; }
+    .room h2, .room p { margin: 0; }
+    .room h2 { font-size: 1.5rem; }
+    .room-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+    .room-actions button, .room-actions a { display: grid; place-items: center; padding: .55rem .8rem; min-height: 44px; border-radius: 12px; }
+    .room-actions a, .secondary { border: 1px solid var(--border); background: #262329; color: #ebd8ff; }
+    .room button:disabled { opacity: .55; cursor: default; }
+    .countdown { min-height: 70px; padding: .7rem; display: grid; align-content: center; border: 1px solid var(--border); border-radius: 12px; }
+    .countdown strong { color: var(--accent); font-variant-numeric: tabular-nums; }
+    #chat-log { margin: 0; padding: .6rem .8rem; min-height: 64px; max-height: 140px; overflow: auto; overflow-wrap: anywhere;
+      list-style: none; background: #171518; border: 1px solid var(--border); border-radius: 12px; }
+    #chat-form { display: flex; gap: .5rem; }
+    #chat-form .field { flex: 1 1 0; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <main>
     <h1>Watch Together</h1>
-    <p>Choose the same streaming service on both phones.</p>
+    <p id="intro">Choose the same streaming service on both phones.</p>
     <form id="lobby">
       <fieldset class="choices" aria-label="Room action">
         <label class="choice"><input type="radio" name="role" value="host" checked><span>Host Room</span></label>
@@ -89,40 +104,139 @@
       <fieldset>
         <legend>Streaming service</legend>
         <div class="choices">
-          <label class="choice"><input type="radio" name="service" value="max" required><span>Max</span></label>
+          <label class="choice"><input type="radio" name="service" value="max" required><span>HBO Max</span></label>
           <label class="choice"><input type="radio" name="service" value="netflix"><span>Netflix</span></label>
           <label class="choice"><input type="radio" name="service" value="disney"><span>Disney+</span></label>
           <label class="choice"><input type="radio" name="service" value="youtube"><span>YouTube</span></label>
         </div>
       </fieldset>
+      <fieldset>
+        <legend>How are you watching?</legend>
+        <div class="choices">
+          <label class="choice"><input type="radio" name="mode" value="app" checked><span>App Room</span></label>
+          <label class="choice"><input type="radio" name="mode" value="browser"><span>Browser Sync</span></label>
+        </div>
+      </fieldset>
+      <p id="mode-help">Keep the room open for a shared countdown and chat while you watch in the app.</p>
+      <aside class="setup" id="browser-setup" hidden>
+        <p id="browser-status" role="status">Looking for the Watch Together userscript…</p>
+        <a href="./watch-together.user.js?v=1.1.0">Install or update the userscript</a>
+        <p>Use a userscript manager in the same browser and allow it on this lobby and your streaming site.</p>
+      </aside>
       <button type="submit" id="submit">Host Room</button>
     </form>
-    <footer><a href="./watch-together.user.js">Get the userscript for both phones</a></footer>
+    <section class="room" id="app-room" aria-label="App Room" hidden>
+      <h2 id="room-title" tabindex="-1"></h2>
+      <p id="room-status" role="status">Connecting…</p>
+      <div class="room-actions">
+        <button id="copy-invite" type="button" class="secondary">Copy invite link</button>
+        <a id="open-service" target="_blank" rel="noopener noreferrer"></a>
+      </div>
+      <div class="countdown">
+        <strong id="countdown">Wait for the host to start the countdown.</strong>
+        <p>Press Play in the app when the countdown ends.</p>
+      </div>
+      <div class="room-actions" id="host-controls" hidden>
+        <button id="start" type="button" disabled>Start in 10 seconds</button>
+        <button id="pause" type="button" class="secondary" disabled>Call for pause</button>
+      </div>
+      <ul id="chat-log" role="log" aria-label="Chat"></ul>
+      <form id="chat-form" autocomplete="off">
+        <label class="field"><input id="chat-message" aria-label="Message" maxlength="300" required placeholder="Message"></label>
+        <button id="send" type="submit" disabled>Send</button>
+      </form>
+      <div class="room-actions"><button id="leave" type="button" class="secondary">Leave Room</button></div>
+    </section>
   </main>
   <script>
     'use strict';
 
+    const projectUrl = 'https://nyzjxmnnzwgxfkziewuv.supabase.co';
+    const publishableKey = 'sb_publishable_QlIkOEsBU3T36ZMdQmqK6A_QgWobLgH';
     const destinations = {
       max: 'https://play.max.com',
       netflix: 'https://www.netflix.com',
       disney: 'https://www.disneyplus.com',
       youtube: 'https://m.youtube.com'
     };
+    const serviceNames = { max: 'HBO Max', netflix: 'Netflix', disney: 'Disney+', youtube: 'YouTube' };
+    const byId = (id) => document.getElementById(id);
     const form = document.getElementById('lobby');
-    const roomInput = document.getElementById('room');
-    const roomField = document.getElementById('room-field');
-    const submit = document.getElementById('submit');
+    const roomInput = byId('room');
+    const roomField = byId('room-field');
+    const submit = byId('submit');
+    const roomStatus = byId('room-status');
+    const countdown = byId('countdown');
+    const chatForm = byId('chat-form');
+    const chatInput = byId('chat-message');
+    const appSessionKey = 'watch-together.app-room';
+    const clientId = Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16)).join('-');
+    let browserReady = false;
+    let pending;
+    let appRoom;
+    let sdkPromise;
+
+    function askUserscript(message) {
+      document.dispatchEvent(new CustomEvent('wt:lobby:request', { detail: JSON.stringify(message) }));
+    }
+
+    function showBrowserState(message) {
+      byId('browser-status').textContent = message;
+    }
+
+    document.addEventListener('wt:lobby:response', (event) => {
+      let response;
+      try { response = JSON.parse(event.detail); } catch { return; }
+      if (response?.type === 'ready') {
+        browserReady = true;
+        if (!pending) showBrowserState('Userscript active. Browser playback can sync where the web player is supported.');
+      }
+      if (pending && response?.id === pending.id) {
+        const request = pending;
+        clearTimeout(request.timeout);
+        pending = null;
+        submit.disabled = false;
+        if (response.type === 'prepared') {
+          window.location.assign(request.url);
+        } else {
+          showBrowserState('The userscript could not save the room. Check its permissions or choose App Room.');
+        }
+      } else if (response?.type === 'storage-unavailable' && !pending) {
+        browserReady = false;
+        showBrowserState('Userscript storage is unavailable. Check its permissions or choose App Room.');
+      }
+    });
+
+    function checkBrowser() {
+      browserReady = false;
+      showBrowserState('Looking for the Watch Together userscript…');
+      askUserscript({ type: 'ping' });
+      setTimeout(() => {
+        if (!browserReady && !pending) showBrowserState('No active userscript here. Install it first or choose App Room.');
+      }, 1200);
+    }
 
     function updateMode() {
       const joining = form.elements.role.value === 'guest';
+      const browser = form.elements.mode.value === 'browser';
       roomField.hidden = !joining;
       roomInput.disabled = !joining;
       roomInput.required = joining;
       submit.textContent = joining ? 'Join Room' : 'Host Room';
+      byId('browser-setup').hidden = !browser;
+      byId('mode-help').textContent = browser
+        ? 'Both people need the userscript and a supported web player. HBO Max supports mobile streaming in its app.'
+        : 'Keep the room open for a shared countdown and chat while you watch in the app.';
     }
 
-    form.addEventListener('change', updateMode);
-    window.addEventListener('pageshow', updateMode);
+    form.addEventListener('change', (event) => {
+      updateMode();
+      if (event.target.name === 'mode' && event.target.value === 'browser') checkBrowser();
+    });
+    window.addEventListener('pageshow', () => {
+      updateMode();
+      if (form.elements.mode.value === 'browser') checkBrowser();
+    });
     roomInput.addEventListener('input', () => {
       roomInput.value = roomInput.value.replace(/\D/g, '').slice(0, 4);
     });
@@ -130,17 +244,244 @@
       event.preventDefault();
       const values = new FormData(form);
       const role = values.get('role');
-      const destination = destinations[values.get('service')];
-      if (!destination) return;
+      const provider = values.get('service');
+      if (!Object.hasOwn(destinations, provider)) return;
 
       const random = new Uint32Array(1);
       if (role === 'host') crypto.getRandomValues(random);
       const room = role === 'host' ? String(random[0] % 10000).padStart(4, '0') : roomInput.value;
-      const target = new URL(destination);
-      target.hash = new URLSearchParams({ wt_room: room, wt_role: role, wt_name: values.get('name').trim() });
-      window.location.assign(target.href);
+      const name = values.get('name').trim();
+      const session = { room, role, name, provider };
+      if (values.get('mode') === 'app') {
+        void startAppRoom(session);
+        return;
+      }
+
+      askUserscript({ type: 'ping' });
+      if (!browserReady) {
+        showBrowserState('No active userscript here. Install or update it first, or choose App Room.');
+        return;
+      }
+      const target = new URL(destinations[provider]);
+      target.hash = new URLSearchParams({ wt_room: room, wt_role: role, wt_name: name });
+      const id = crypto.randomUUID();
+      const timeout = setTimeout(() => {
+        if (pending?.id !== id) return;
+        pending = null;
+        submit.disabled = false;
+        showBrowserState('The userscript did not confirm the room. Reload this page or choose App Room.');
+      }, 5000);
+      pending = { id, url: target.href, timeout };
+      submit.disabled = true;
+      showBrowserState('Saving the room before opening the streaming site…');
+      askUserscript({ type: 'prepare', id, ...session });
     });
+
+    function loadRealtime() {
+      if (window.supabase?.createClient) return Promise.resolve(window.supabase);
+      if (!sdkPromise) {
+        sdkPromise = new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+          script.onload = () => window.supabase?.createClient ? resolve(window.supabase) : reject(new Error('SDK unavailable'));
+          script.onerror = () => { script.remove(); reject(new Error('SDK unavailable')); };
+          document.head.append(script);
+        }).catch((error) => { sdkPromise = null; throw error; });
+      }
+      return sdkPromise;
+    }
+
+    function inviteLink(session) {
+      const url = new URL(location.pathname, location.origin);
+      url.search = new URLSearchParams({ join: session.room, service: session.provider });
+      return url.href;
+    }
+
+    function cleanName(value, role) {
+      return (typeof value === 'string' && value.trim().slice(0, 32)) || (role === 'host' ? 'Host' : 'Guest');
+    }
+
+    async function startAppRoom(session) {
+      if (appRoom) return;
+      const state = appRoom = { ...session, name: cleanName(session.name, session.role), peers: new Map() };
+      try { sessionStorage.setItem(appSessionKey, JSON.stringify(session)); } catch { /* The current tab still has the room. */ }
+      form.hidden = byId('intro').hidden = true;
+      byId('app-room').hidden = false;
+      byId('room-title').textContent = serviceNames[state.provider] + ' · Room ' + state.room;
+      byId('room-title').focus();
+      byId('host-controls').hidden = state.role !== 'host';
+      const open = byId('open-service');
+      open.href = destinations[state.provider];
+      open.textContent = 'Open ' + serviceNames[state.provider];
+      roomStatus.textContent = 'Connecting…';
+      renderAppRoom();
+
+      try {
+        const sdk = await loadRealtime();
+        if (appRoom !== state) return;
+        const client = state.client = sdk.createClient(projectUrl, publishableKey, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+        });
+        state.channel = client.channel('watch-together-v1:app:' + state.provider + ':' + state.room,
+          { config: { private: false, broadcast: { self: false } } });
+        state.channel.on('broadcast', { event: 'room' }, ({ payload }) => {
+          if (appRoom === state) receiveRoomMessage(payload);
+        }).subscribe((status) => {
+          if (appRoom !== state) return;
+          state.ready = status === 'SUBSCRIBED';
+          roomStatus.textContent = state.ready ? 'Connected. Waiting for the other person…' : 'Reconnecting…';
+          if (state.ready) void announce(state);
+          renderAppRoom();
+        });
+        state.heartbeat = setInterval(() => { void announce(state); }, 4000);
+        state.paint = setInterval(renderAppRoom, 250);
+      } catch {
+        if (appRoom === state) roomStatus.textContent = 'Could not connect. Leave the room and try again.';
+      }
+    }
+
+    async function broadcastRoom(state, kind, fields = {}) {
+      if (appRoom !== state || !state.ready) return false;
+      try {
+        const status = await state.channel.send({ type: 'broadcast', event: 'room',
+          payload: { ...fields, kind, from: clientId, role: state.role, name: state.name } });
+        return appRoom === state && status === 'ok';
+      } catch { return false; }
+    }
+
+    function announce(state, reply = false) {
+      return broadcastRoom(state, 'presence', { reply, cue: state.role === 'host' ? state.cue : undefined });
+    }
+
+    function acceptCue(state, cue) {
+      if (!cue || !['start', 'pause'].includes(cue.type) || !Number.isFinite(cue.at) ||
+          !Number.isFinite(cue.issuedAt)) return;
+      const now = Date.now();
+      if (cue.at > now + 30000 || cue.at < now - 90000 || cue.issuedAt <= (state.cue?.issuedAt || 0)) return;
+      state.cue = cue;
+    }
+
+    function receiveRoomMessage(message) {
+      const state = appRoom;
+      if (!message || typeof message.from !== 'string' || !/^[a-f0-9-]{7,35}$/.test(message.from) ||
+          message.from === clientId || message.role === state.role || !['host', 'guest'].includes(message.role)) return;
+
+      const peer = state.peers.get(message.from);
+      const name = cleanName(message.name, message.role);
+      if (message.kind === 'leave') {
+        state.peers.delete(message.from);
+        if (!state.peers.size) roomStatus.textContent = name + ' left the room.';
+        return;
+      }
+      state.peers.set(message.from, { name, seenAt: performance.now() });
+      roomStatus.textContent = name + ' is in the room.';
+      if (message.kind === 'presence' && !peer && !message.reply) void announce(state, true);
+      if (state.role === 'guest' && (message.kind === 'cue' || message.kind === 'presence')) acceptCue(state, message.cue);
+      if (message.kind === 'chat' && typeof message.text === 'string' && message.text.trim()) {
+        addChat(name, message.text.trim().slice(0, 300));
+      }
+      renderAppRoom();
+    }
+
+    function renderAppRoom() {
+      const state = appRoom;
+      if (!state) return;
+      byId('start').disabled = byId('pause').disabled = byId('send').disabled = !state.ready;
+      chatInput.disabled = !state.ready;
+      const cue = state.cue;
+      let text = state.role === 'host' ? 'Start a countdown when you are both ready.' : 'Wait for the host to start the countdown.';
+      if (cue?.type === 'start') {
+        const remaining = Math.ceil((cue.at - Date.now()) / 1000);
+        if (remaining > 0) text = 'Press Play in ' + remaining + ' s';
+        else text = remaining >= -8 ? 'Press Play now' : 'Countdown finished';
+      } else if (cue?.type === 'pause') {
+        text = 'Press Pause in the app';
+      }
+      if (countdown.textContent !== text) countdown.textContent = text;
+    }
+
+    async function sendCue(type) {
+      const state = appRoom;
+      if (!state?.ready || state.role !== 'host') return;
+      const issuedAt = Math.max(Date.now(), (state.cue?.issuedAt || 0) + 1);
+      const cue = { type, at: issuedAt + (type === 'start' ? 10000 : 0), issuedAt };
+      if (await broadcastRoom(state, 'cue', { cue })) {
+        state.cue = cue;
+        renderAppRoom();
+      }
+    }
+
+    function addChat(name, message) {
+      const list = byId('chat-log');
+      const entry = document.createElement('li');
+      const label = document.createElement('strong');
+      label.textContent = name + ' ';
+      entry.append(label, document.createTextNode(message));
+      list.append(entry);
+      if (list.children.length > 60) list.firstElementChild.remove();
+      list.scrollTop = list.scrollHeight;
+    }
+
+    byId('start').addEventListener('click', () => { void sendCue('start'); });
+    byId('pause').addEventListener('click', () => { void sendCue('pause'); });
+    byId('copy-invite').addEventListener('click', async () => {
+      if (!appRoom) return;
+      const url = inviteLink(appRoom);
+      try {
+        await navigator.clipboard.writeText(url);
+        byId('copy-invite').textContent = 'Invite copied';
+      } catch {
+        window.prompt('Copy the room link', url);
+      }
+    });
+    chatForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const state = appRoom;
+      const text = chatInput.value.trim();
+      if (!state?.ready || !text) return;
+      chatInput.value = '';
+      if (await broadcastRoom(state, 'chat', { text })) addChat(state.name, text);
+      else if (appRoom === state && !chatInput.value) chatInput.value = text;
+    });
+    byId('leave').addEventListener('click', async () => {
+      const state = appRoom;
+      if (!state || state.leaving) return;
+      state.leaving = true;
+      if (state.ready) await broadcastRoom(state, 'leave');
+      appRoom = null;
+      try { sessionStorage.removeItem(appSessionKey); } catch { /* The current tab has left the room. */ }
+      clearInterval(state?.heartbeat);
+      clearInterval(state?.paint);
+      if (state?.client) void state.client.removeAllChannels().catch(() => {});
+      byId('chat-log').replaceChildren();
+      chatInput.value = '';
+      byId('copy-invite').textContent = 'Copy invite link';
+      byId('app-room').hidden = true;
+      form.hidden = byId('intro').hidden = false;
+      submit.focus();
+    });
+
+    const invite = new URLSearchParams(location.search);
+    if (/^[0-9]{4}$/.test(invite.get('join') || '') && Object.hasOwn(destinations, invite.get('service'))) {
+      form.elements.role.value = 'guest';
+      form.elements.service.value = invite.get('service');
+      roomInput.value = invite.get('join');
+    }
     updateMode();
+    document.addEventListener('visibilitychange', () => {
+      if (appRoom && !document.hidden) {
+        renderAppRoom();
+        void announce(appRoom);
+      }
+    });
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(appSessionKey));
+      if (saved && /^[0-9]{4}$/.test(saved.room) && ['host', 'guest'].includes(saved.role) &&
+          Object.hasOwn(destinations, saved.provider) && (!invite.has('join') ||
+          (saved.room === invite.get('join') && saved.provider === invite.get('service')))) {
+        void startAppRoom(saved);
+      }
+    } catch { /* A fresh lobby is ready. */ }
   </script>
 </body>
 </html>

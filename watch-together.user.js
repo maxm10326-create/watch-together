@@ -1,13 +1,16 @@
 // ==UserScript==
 // @name         Watch Together
 // @namespace    watch-together
-// @version      1.0.0
+// @version      1.1.0
 // @description  Share a room, playback, and live chat on supported streaming sites.
 // @match        *://*.max.com/*
 // @match        *://*.hbomax.com/*
 // @match        *://*.netflix.com/*
 // @match        *://*.disneyplus.com/*
 // @match        *://*.youtube.com/*
+// @match        https://maxm10326-create.github.io/watch-together/*
+// @updateURL    https://maxm10326-create.github.io/watch-together/watch-together.user.js
+// @downloadURL  https://maxm10326-create.github.io/watch-together/watch-together.user.js
 // @run-at       document-start
 // @noframes
 // @inject-into  content
@@ -41,8 +44,14 @@ const SUPABASE_ANON_KEY = 'sb_publishable_QlIkOEsBU3T36ZMdQmqK6A_QgWobLgH';
   const modernStorage = typeof GM === 'undefined' ? null : GM;
   const getValue = typeof GM_getValue === 'function' ? GM_getValue : modernStorage?.getValue?.bind(modernStorage);
   const setValue = typeof GM_setValue === 'function' ? GM_setValue : modernStorage?.setValue?.bind(modernStorage);
+  if (location.origin === 'https://maxm10326-create.github.io' && location.pathname.startsWith('/watch-together/')) {
+    serveLobby();
+    return;
+  }
+
   const clientId = Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, '0')).join('');
   const service = serviceOf(location.hostname);
+  if (!service) return;
   const replaceHistory = history.replaceState.bind(history);
   let session;
   let sessionRevision = 0;
@@ -66,6 +75,36 @@ const SUPABASE_ANON_KEY = 'sb_publishable_QlIkOEsBU3T36ZMdQmqK6A_QgWobLgH';
   function serviceOf(hostname) {
     const domain = hostname.toLowerCase().match(/(?:^|\.)(max|hbomax|netflix|disneyplus|youtube)\.com$/);
     return domain ? services[domain[1]] : null;
+  }
+
+  function serveLobby() {
+    const reply = (type, id) => {
+      document.dispatchEvent(new CustomEvent('wt:lobby:response', { detail: JSON.stringify({ type, id }) }));
+    };
+    document.addEventListener('wt:lobby:request', async (event) => {
+      let request;
+      try { request = JSON.parse(event.detail); } catch { return; }
+      if (request?.type === 'ping') {
+        reply(setValue && getValue ? 'ready' : 'storage-unavailable', request.id);
+        return;
+      }
+
+      const { id, room, role, name, provider } = request || {};
+      if (request?.type !== 'prepare' || typeof id !== 'string' || typeof room !== 'string' ||
+          !roomCode.test(room) || !['host', 'guest'].includes(role) ||
+          !Object.values(services).includes(provider) || typeof name !== 'string') return;
+
+      const record = JSON.stringify({ wt_room: room, wt_role: role, wt_name: name.trim().slice(0, 32),
+        service: provider, savedAt: Date.now() });
+      try {
+        if (!setValue || !getValue) throw new Error('Userscript storage is unavailable');
+        await setValue(sessionKey, record);
+        if (await getValue(sessionKey, null) !== record) throw new Error('Room storage verification failed');
+        reply('prepared', id);
+      } catch {
+        reply('storage-unavailable', id);
+      }
+    });
   }
 
   function readStorage(storage, key) {
