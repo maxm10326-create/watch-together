@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121212">
+  <meta name="referrer" content="no-referrer">
+  <title>Watch Together</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 100%/1.5 system-ui, sans-serif;
+      color: #faf7ff;
+      background: #121212;
+      --accent: #bb86fc;
+      --muted: #c9c1d0;
+      --border: #514956;
+    }
+    * { box-sizing: border-box; }
+    body {
+      min-height: 100vh;
+      min-height: 100dvh;
+      margin: 0;
+      padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+        max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+      display: grid;
+      place-items: center;
+      background: radial-gradient(ellipse at 50% 0%, #bb86fc1d, transparent 56%);
+    }
+    main {
+      width: min(100%, 28rem);
+      padding: clamp(20px, 5vw, 36px);
+      border: 1px solid #38313e;
+      border-radius: 24px;
+      background: #1e1e1e;
+      box-shadow: 0 24px 80px #0007;
+    }
+    h1 { margin: 0; font-size: clamp(1.9rem, 8vw, 2.65rem); line-height: 1.08; letter-spacing: -.05em; }
+    p { margin: .6rem 0 1.4rem; color: var(--muted); }
+    form { display: grid; gap: .95rem; }
+    fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+    legend { margin-bottom: .45rem; padding: 0; font-size: .9rem; font-weight: 650; }
+    .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+    .choice { position: relative; }
+    .choice input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .choice span {
+      display: grid;
+      place-items: center;
+      min-height: 48px;
+      padding: .5rem;
+      text-align: center;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: #262329;
+      font-size: .9rem;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    .choice input:checked + span { border-color: var(--accent); color: #ebd8ff; background: #38294b; }
+    .field { display: grid; gap: .35rem; font-size: .9rem; font-weight: 650; }
+    .field small { color: var(--muted); font-size: inherit; font-weight: 400; }
+    .field input, button { min-height: 48px; border-radius: 12px; font: inherit; font-size: 1rem; }
+    .field input { min-width: 0; width: 100%; padding: .65rem .8rem; color: inherit; background: #171518; border: 1px solid var(--border); }
+    #room { font-variant-numeric: tabular-nums; letter-spacing: .2em; }
+    button { padding: .65rem 1rem; border: 0; color: #1d1029; background: var(--accent); font-weight: 750; cursor: pointer; }
+    :where(button, a, .field input):focus-visible, .choice input:focus-visible + span { outline: 2px solid #e7ccff; outline-offset: 3px; }
+    footer { display: flex; margin-top: 1rem; }
+    footer a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: .9rem; text-underline-offset: .25em; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Watch Together</h1>
+    <p>Choose the same streaming service on both phones.</p>
+    <form id="lobby">
+      <fieldset class="choices" aria-label="Room action">
+        <label class="choice"><input type="radio" name="role" value="host" checked><span>Host Room</span></label>
+        <label class="choice"><input type="radio" name="role" value="guest"><span>Join Room</span></label>
+      </fieldset>
+      <label class="field">
+        <span>Name <small>(optional)</small></span>
+        <input name="name" type="text" autocomplete="nickname" maxlength="32">
+      </label>
+      <label id="room-field" class="field" hidden>
+        <span>Room code</span>
+        <input id="room" name="room" type="text" inputmode="numeric" autocomplete="off" pattern="[0-9]{4}" maxlength="4" disabled>
+      </label>
+      <fieldset>
+        <legend>Streaming service</legend>
+        <div class="choices">
+          <label class="choice"><input type="radio" name="service" value="max" required><span>Max</span></label>
+          <label class="choice"><input type="radio" name="service" value="netflix"><span>Netflix</span></label>
+          <label class="choice"><input type="radio" name="service" value="disney"><span>Disney+</span></label>
+          <label class="choice"><input type="radio" name="service" value="youtube"><span>YouTube</span></label>
+        </div>
+      </fieldset>
+      <button type="submit" id="submit">Host Room</button>
+    </form>
+    <footer><a href="./watch-together.user.js">Get the userscript for both phones</a></footer>
+  </main>
+  <script>
+    'use strict';
+
+    const destinations = {
+      max: 'https://play.max.com',
+      netflix: 'https://www.netflix.com',
+      disney: 'https://www.disneyplus.com',
+      youtube: 'https://m.youtube.com'
+    };
+    const form = document.getElementById('lobby');
+    const roomInput = document.getElementById('room');
+    const roomField = document.getElementById('room-field');
+    const submit = document.getElementById('submit');
+
+    function updateMode() {
+      const joining = form.elements.role.value === 'guest';
+      roomField.hidden = !joining;
+      roomInput.disabled = !joining;
+      roomInput.required = joining;
+      submit.textContent = joining ? 'Join Room' : 'Host Room';
+    }
+
+    form.addEventListener('change', updateMode);
+    window.addEventListener('pageshow', updateMode);
+    roomInput.addEventListener('input', () => {
+      roomInput.value = roomInput.value.replace(/\D/g, '').slice(0, 4);
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const values = new FormData(form);
+      const role = values.get('role');
+      const destination = destinations[values.get('service')];
+      if (!destination) return;
+
+      const random = new Uint32Array(1);
+      if (role === 'host') crypto.getRandomValues(random);
+      const room = role === 'host' ? String(random[0] % 10000).padStart(4, '0') : roomInput.value;
+      const target = new URL(destination);
+      target.hash = new URLSearchParams({ wt_room: room, wt_role: role, wt_name: values.get('name').trim() });
+      window.location.assign(target.href);
+    });
+    updateMode();
+  </script>
+</body>
+</html>
